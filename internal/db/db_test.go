@@ -114,6 +114,46 @@ func TestState(t *testing.T) {
 	}
 }
 
+func TestRemoveFolder(t *testing.T) {
+	d := open(t)
+	keep := Folder{Root: "Projects", Path: "keep", Ignore: []string{}}
+	gone := Folder{Root: "Projects", Path: "gone", Ignore: []string{}}
+	for _, f := range []Folder{keep, gone} {
+		if err := d.AddFolder(f, "/home/u/Projects"); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.SetBase(f.Root, f.Path, "base-"+f.Path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.Update(func(w Writer) error { return w.RemoveFolder(gone.Root, gone.Path) }); err != nil {
+		t.Fatal(err)
+	}
+	data, err := d.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data.Folders) != 1 || data.Folders[0].Path != "keep" {
+		t.Errorf("folders = %v", data.Folders)
+	}
+	if data.Roots["Projects"] != "/home/u/Projects" {
+		t.Errorf("roots = %v", data.Roots)
+	}
+	if st, _ := d.State(gone.Root, gone.Path); st != (State{}) {
+		t.Errorf("state of the removed folder = %+v", st)
+	}
+	if b, _ := d.Base(keep.Root, keep.Path); b != "base-keep" {
+		t.Errorf("base of the kept folder = %q", b)
+	}
+	// Added again, it starts with nothing remembered.
+	if err := d.AddFolder(gone, "/home/u/Projects"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := d.Base(gone.Root, gone.Path); b != "" {
+		t.Errorf("base after adding again = %q", b)
+	}
+}
+
 func TestUpdateIsAllOrNothing(t *testing.T) {
 	d := open(t)
 	f := Folder{Root: "Projects", Path: "app"}

@@ -29,6 +29,9 @@ folder that is not on this client yet can be fetched with "wipsync pull".`,
 				return err
 			}
 			out := cmd.OutOrStdout()
+			for _, d := range o.Dropped {
+				fmt.Fprintln(cmd.ErrOrStderr(), "wipsync:", d.Line())
+			}
 			if len(o.Folders) == 0 {
 				fmt.Fprintln(out, "no folders yet")
 				return nil

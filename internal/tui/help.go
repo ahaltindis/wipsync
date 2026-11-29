@@ -50,9 +50,8 @@ func (m Model) hints() (left, right []hintGroup) {
 			act("p", "pull"),
 			act("r", "restore"),
 			act("d", "delete"),
+			act("X", "remove"),
 			act("a", "add"),
-			act("o", "open here"),
-			act("O", "open in window"),
 		}},
 		{"General", []hint{
 			{"R", "refresh", !m.loading && m.busy == ""},
@@ -61,10 +60,12 @@ func (m Model) hints() (left, right []hintGroup) {
 		}},
 	}
 	right = []hintGroup{
-		{"Move", []hint{
+		{"Move and open", []hint{
 			{"j/k", "down / up", true},
 			{"g/G", "top / bottom", true},
 			l, h, tab,
+			act("o", "open here"),
+			act("O", "open in window"),
 		}},
 		{"Marks and search", []hint{
 			{"space", "mark", inFolders && (!browsing || e.dir)},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -99,7 +100,7 @@ func TestAll(t *testing.T) {
 	repo := newRepo(t)
 	p := opened(t, repo)
 	ctx := context.Background()
-	if all, err := p.All(ctx); err != nil || len(all) != 0 {
+	if all, err := p.All(ctx); err != nil || len(all.Masters) != 0 || len(all.Removed) != 0 {
 		t.Errorf("empty store: %v, %v", all, err)
 	}
 	want := map[string]string{
@@ -117,16 +118,62 @@ func TestAll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all) != len(want) {
+	if len(all.Masters) != len(want) {
 		t.Errorf("all = %v", all)
 	}
 	for folder, master := range want {
-		if all[folder] != master {
-			t.Errorf("%s: master = %q, want %q", folder, all[folder], master)
+		if all.Masters[folder] != master {
+			t.Errorf("%s: master = %q, want %q", folder, all.Masters[folder], master)
 		}
 	}
 	if _, err := opened(t, repo+"-missing").All(ctx); err == nil {
 		t.Error("All succeeded without a repository")
+	}
+}
+
+func TestRemove(t *testing.T) {
+	p := opened(t, newRepo(t))
+	ctx := context.Background()
+	if err := p.Move(ctx, "Projects", "a b", "", id("a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Move(ctx, "Projects", "kept", "", id("b")); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Remove(ctx, "Projects", "a b", "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	// A folder that never had a master can be removed too.
+	if err := p.Remove(ctx, "Projects", "never", "two words"); err != nil {
+		t.Fatal(err)
+	}
+	all, err := p.All(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantMasters := map[string]string{"Projects/kept": id("b")}
+	wantRemoved := map[string]string{"Projects/a b": "laptop", "Projects/never": "-"}
+	if !maps.Equal(all.Masters, wantMasters) || !maps.Equal(all.Removed, wantRemoved) {
+		t.Errorf("all = %v, want masters %v and removed %v", all, wantMasters, wantRemoved)
+	}
+	if got, err := p.Master(ctx, "Projects", "a b"); err != nil || got != "" {
+		t.Errorf("master of a removed folder = %q, %v", got, err)
+	}
+	if err := p.Move(ctx, "Projects", "a b", "", id("c")); !errors.Is(err, ErrRemoved) {
+		t.Errorf("push of a removed folder: err = %v", err)
+	}
+
+	if err := p.Revive(ctx, "Projects", "a b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Revive(ctx, "Projects", "not removed"); err != nil {
+		t.Errorf("revive of a folder that was not removed: %v", err)
+	}
+	if err := p.Move(ctx, "Projects", "a b", "", id("c")); err != nil {
+		t.Errorf("push after revive: %v", err)
+	}
+	if all, _ := p.All(ctx); all.Removed["Projects/a b"] != "" || all.Masters["Projects/a b"] != id("c") {
+		t.Errorf("after revive: %v", all)
 	}
 }
 
@@ -306,7 +353,7 @@ func TestOverSSH(t *testing.T) {
 			if got, err := p.Master(ctx, root, path); err != nil || got != id("b") {
 				t.Errorf("master = %q, %v", got, err)
 			}
-			if all, err := p.All(ctx); err != nil || len(all) != 1 || all[root+"/"+path] != id("b") {
+			if all, err := p.All(ctx); err != nil || len(all.Masters) != 1 || all.Masters[root+"/"+path] != id("b") {
 				t.Errorf("all = %v, %v", all, err)
 			}
 			// The same pointer, read without ssh.

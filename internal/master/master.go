@@ -26,12 +26,27 @@ type Pointers interface {
 	// *MovedError. Of several callers moving from the same expect at once,
 	// one succeeds.
 	Move(ctx context.Context, root, path, expect, id string) error
-	// All returns the master of every folder that has one, keyed by the
-	// folder as "Root/path".
-	All(ctx context.Context) (map[string]string, error)
+	// All returns the master of every folder that has one, and the
+	// folders that were removed.
+	All(ctx context.Context) (Folders, error)
+	// Remove marks the folder as removed by client, and deletes its
+	// master. A push of it is refused from then on.
+	Remove(ctx context.Context, root, path, client string) error
+	// Revive clears the folder's removal, if it was removed.
+	Revive(ctx context.Context, root, path string) error
 	// Check reports whether the pointers can be reached and moved.
 	Check(ctx context.Context) error
 }
+
+// Folders is what the server holds about all folders, each keyed by the
+// folder as "Root/path".
+type Folders struct {
+	Masters map[string]string // the master of each folder that has one
+	Removed map[string]string // the removed folders, and which client removed each
+}
+
+// ErrRemoved says a folder was removed, so it can have no master.
+var ErrRemoved = errors.New("the folder was removed from wipsync")
 
 // MovedError says that master is not what the caller expected.
 type MovedError struct {
@@ -194,6 +209,8 @@ func (p *pointers) script(ctx context.Context, script string, args ...string) (s
 	switch code := exit.ExitCode(); code {
 	case exitMoved:
 		return reply, code, nil
+	case exitRemoved:
+		return "", code, ErrRemoved
 	case exitNoRepository:
 		return "", code, fmt.Errorf("there is no repository at %s on %s", p.repo, p.where)
 	case exitNoFlock:
@@ -286,25 +303,57 @@ func (p *pointers) Move(ctx context.Context, root, path, expect, id string) erro
 	return nil
 }
 
-func (p *pointers) All(ctx context.Context) (map[string]string, error) {
+func (p *pointers) All(ctx context.Context) (Folders, error) {
+	all := Folders{Masters: map[string]string{}, Removed: map[string]string{}}
 	reply, _, err := p.script(ctx, scriptAll)
 	if err != nil {
-		return nil, err
+		return all, err
 	}
-	all := map[string]string{}
 	for _, line := range strings.Split(reply, "\n") {
 		if line == "" {
 			continue
 		}
-		// "<id> ./<root>/<path>/master"
-		id, file, ok := strings.Cut(line, " ")
-		folder, isPointer := strings.CutSuffix(strings.TrimPrefix(file, "./"), "/master")
-		if !ok || !isPointer || !validID(id) {
-			return nil, fmt.Errorf("%s: unexpected reply %q", p.where, line)
+		// "<id> ./<root>/<path>/master" or "<client> ./<root>/<path>/removed"
+		value, file, ok := strings.Cut(line, " ")
+		file = strings.TrimPrefix(file, "./")
+		if folder, isPointer := strings.CutSuffix(file, "/master"); ok && isPointer && validID(value) {
+			all.Masters[folder] = value
+		} else if folder, isTomb := strings.CutSuffix(file, "/removed"); ok && isTomb {
+			all.Removed[folder] = value
+		} else {
+			return all, fmt.Errorf("%s: unexpected reply %q", p.where, line)
 		}
-		all[folder] = id
 	}
 	return all, nil
+}
+
+func (p *pointers) Remove(ctx context.Context, root, path, client string) error {
+	if err := validFolder(root, path); err != nil {
+		return err
+	}
+	// The name is read back up to the first space or line break.
+	if f := strings.Fields(client); len(f) != 1 {
+		client = unset
+	}
+	return p.expectOK(p.script(ctx, scriptRemove, root, path, client))
+}
+
+func (p *pointers) Revive(ctx context.Context, root, path string) error {
+	if err := validFolder(root, path); err != nil {
+		return err
+	}
+	return p.expectOK(p.script(ctx, scriptRevive, root, path))
+}
+
+// expectOK checks that a script answered "ok".
+func (p *pointers) expectOK(reply string, _ int, err error) error {
+	if err != nil {
+		return err
+	}
+	if reply != "ok" {
+		return fmt.Errorf("%s: unexpected reply %q", p.where, reply)
+	}
+	return nil
 }
 
 func (p *pointers) Check(ctx context.Context) error {

@@ -49,6 +49,10 @@ type Overview struct {
 
 	// MasterErr is why the masters could not be read; the rest is still good.
 	MasterErr error
+
+	// Dropped are the folders another client removed from wipsync, which
+	// this client stopped syncing on seeing that.
+	Dropped []Dropped
 }
 
 // FolderView is one folder as seen from this client.
@@ -77,12 +81,11 @@ func (a *App) List(ctx context.Context) (Overview, error) {
 	if err != nil {
 		return o, err
 	}
-	var masters map[string]string
-	pointers, masterErr := a.Pointers()
-	if masterErr == nil {
-		masters, masterErr = pointers.All(ctx)
-	}
+	server, masterErr := a.server(ctx)
 	o.MasterErr = masterErr
+	if o.Dropped, err = a.dropRemoved(server.Removed); err != nil {
+		return o, err
+	}
 
 	views := map[string]*FolderView{}
 	view := func(f db.Folder) *FolderView {
@@ -96,7 +99,7 @@ func (a *App) List(ctx context.Context) (Overview, error) {
 	// Snapshots come oldest first, so the last one seen per client is its
 	// latest.
 	for _, s := range all {
-		if f, ok := FolderOf(s.Tags); ok {
+		if f, ok := FolderOf(s.Tags); ok && !a.hidden(server, f) {
 			view(f).Latest[s.Host] = s
 			byID[s.ID] = s
 		}
@@ -106,7 +109,7 @@ func (a *App) List(ctx context.Context) (Overview, error) {
 		v.Folder, v.Dir = f, a.Data.Dir(f)
 	}
 	for name, v := range views {
-		v.Master = masters[name]
+		v.Master = server.Masters[name]
 		if s, ok := byID[v.Master]; ok {
 			v.MasterSnapshot = &s
 		}

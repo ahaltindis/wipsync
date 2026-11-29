@@ -380,3 +380,23 @@ func TestNotifyFailureLogged(t *testing.T) {
 		t.Errorf("log:\n%s", log)
 	}
 }
+
+func TestDroppedTold(t *testing.T) {
+	c, sent := newsClock(t)
+	c.back.world = app.World{Dropped: []app.Dropped{{Folder: db.Folder{Root: "Projects", Path: "app"}, Dir: "/p/app", By: "desktop"}}}
+	c.at(0)
+	want := "Projects/app was removed from wipsync by desktop and is no longer synced here; its files in /p/app are untouched"
+	if len(*sent) != 1 || (*sent)[0].body != want || (*sent)[0].title != "wipsync: 1 update" {
+		t.Errorf("notifications = %v, want one with %q", *sent, want)
+	}
+	if log := c.log(); log != want+"\n" {
+		t.Errorf("log = %q", log)
+	}
+	// Survey reports a folder dropped only the time it drops it.
+	c.back.world = app.World{}
+	*sent = nil
+	c.at(Check)
+	if len(*sent) != 0 {
+		t.Errorf("told again: %v", *sent)
+	}
+}

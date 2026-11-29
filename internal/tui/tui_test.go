@@ -103,6 +103,12 @@ func (f *fake) Delete(_ context.Context, fo db.Folder, id string) error {
 	return f.did("delete " + fo.String() + " " + id[:8])
 }
 
+func (f *fake) Remove(_ context.Context, fo db.Folder) (app.RemoveResult, error) {
+	return app.RemoveResult{Forgotten: 3}, f.did("remove " + fo.String())
+}
+
+func (f *fake) Untrack(fo db.Folder) error { return f.did("untrack " + fo.String()) }
+
 // scope says what a pull or push of many folders was given.
 func scope(s app.Scope) string {
 	var parts []string
@@ -404,13 +410,13 @@ func TestHints(t *testing.T) {
 		want  string
 	}{
 		{"a folder that is here", nil, "Folder · Projects/aha/archype",
-			"s snapshot  P push  p pull  r restore  o open here  O open in window  R refresh  ? help  q quit  " + move + "  l log  tab browse  space mark  / search"},
+			"s snapshot  P push  p pull  r restore  X remove  R refresh  ? help  q quit  " + move + "  l log  tab browse  o open here  O open in window  space mark  / search"},
 		{"a folder that is not here", []string{"j"}, "Folder · Projects/aha/website",
-			"p pull  R refresh  ? help  q quit  " + move + "  l log  tab browse  space mark  / search"},
+			"p pull  X remove  R refresh  ? help  q quit  " + move + "  l log  tab browse  space mark  / search"},
 		{"a root", []string{"g"}, "Root · Projects",
-			"P push all  p pull all  o open here  O open in window  R refresh  ? help  q quit  " + move + "  tab browse  space mark  / search"},
+			"P push all  p pull all  R refresh  ? help  q quit  " + move + "  tab browse  o open here  O open in window  space mark  / search"},
 		{"a snapshot in the log", []string{"j", "l"}, "Log · Projects/aha/archype · b1b1b1b1",
-			"r restore this snapshot  d delete this snapshot  o open here  O open in window  R refresh  ? help  q quit  " + move + "  h folders  tab browse"},
+			"r restore this snapshot  d delete this snapshot  R refresh  ? help  q quit  " + move + "  h folders  tab browse  o open here  O open in window"},
 	}
 	for _, tc := range cases {
 		m = keys(t, m, tc.typed...)
@@ -937,7 +943,7 @@ func TestBrowser(t *testing.T) {
 			t.Errorf("the screen lacks %q", want)
 		}
 	}
-	if got, want := usable(m), "s snapshot  P push  p pull  o open here  O open in window  R refresh  ? help  q quit  j/k down / up  g/G top / bottom  l open  h up  tab folders  space mark  / search  . hidden files"; got != want {
+	if got, want := usable(m), "s snapshot  P push  p pull  R refresh  ? help  q quit  j/k down / up  g/G top / bottom  l open  h up  tab folders  o open here  O open in window  space mark  / search  . hidden files"; got != want {
 		t.Errorf("on a tracked directory the help offers\n %q, want\n %q", got, want)
 	}
 	if got := m.where(); got != "Browser · ~/Projects/aha/archype" {
@@ -956,7 +962,7 @@ func TestBrowser(t *testing.T) {
 			t.Errorf("the screen lacks %q", want)
 		}
 	}
-	if got, want := usable(m), "a add  o open here  O open in window  R refresh  ? help  q quit  j/k down / up  g/G top / bottom  l open  h up  tab folders  space mark  / search  . hidden files"; got != want {
+	if got, want := usable(m), "a add  R refresh  ? help  q quit  j/k down / up  g/G top / bottom  l open  h up  tab folders  o open here  O open in window  space mark  / search  . hidden files"; got != want {
 		t.Errorf("on a directory the help offers\n %q, want\n %q", got, want)
 	}
 	if strings.Contains(screen, ".cache") {
@@ -989,7 +995,7 @@ func TestBrowser(t *testing.T) {
 	if m.path() != filepath.Join(home, "todo.txt") {
 		t.Fatalf("G went to %q", m.path())
 	}
-	if got, want := usable(m), "o open here  O open in window  R refresh  ? help  q quit  j/k down / up  g/G top / bottom  h up  tab folders  / search  . hidden files"; got != want {
+	if got, want := usable(m), "R refresh  ? help  q quit  j/k down / up  g/G top / bottom  h up  tab folders  o open here  O open in window  / search  . hidden files"; got != want {
 		t.Errorf("on a file the help offers\n %q, want\n %q", got, want)
 	}
 	if !strings.Contains(m.View(), "6 B, changed ") {
@@ -1470,5 +1476,74 @@ func TestOpenWindow(t *testing.T) {
 	m = goTo(t, keys(t, m, "q"), "Projects/aha/website")
 	if strings.Contains(usable(m), "open here") {
 		t.Errorf("o is offered for a folder not here: %q", usable(m))
+	}
+}
+
+// selectFolder moves down the folder list to the named folder.
+func selectFolder(t *testing.T, m Model, name string) Model {
+	t.Helper()
+	for range 20 {
+		if f := m.selected().folder; f != nil && f.Folder.String() == name {
+			return m
+		}
+		m = keys(t, m, "j")
+	}
+	t.Fatalf("no folder %s in the list", name)
+	return m
+}
+
+func TestRemove(t *testing.T) {
+	m, back := started(t, 100, 24)
+	const name = "Projects/aha/archype"
+	m = selectFolder(t, m, name)
+	if !strings.Contains(usable(m), "X remove") {
+		t.Errorf("X is not offered: %s", usable(m))
+	}
+
+	// Everywhere: the confirmation says what goes.
+	m = keys(t, m, "X")
+	if !strings.Contains(asks(m), "Remove "+name) || m.dialog.menu == nil {
+		t.Fatalf("unexpected menu: %s", asks(m))
+	}
+	m = keys(t, m, "e")
+	lines := strings.Join(m.dialog.lines, "\n")
+	if !strings.Contains(asks(m), "Remove "+name+" from wipsync, on every client?") ||
+		!strings.Contains(lines, "1 snapshot, from desktop") || !strings.Contains(lines, "No files are deleted") {
+		t.Fatalf("unexpected confirmation: %s\n%s", asks(m), lines)
+	}
+	m = run(t, m, "y")
+	if want := []string{"remove " + name}; !slices.Equal(back.calls, want) {
+		t.Errorf("calls = %v, want %v", back.calls, want)
+	}
+	if got := bottom(m); !strings.Contains(got, "removed "+name+" from wipsync: deleted 3 snapshots") {
+		t.Errorf("bottom line = %q", got)
+	}
+
+	// Only here.
+	back.calls = nil
+	m = run(t, keys(t, m, "X", "h"), "y")
+	if want := []string{"untrack " + name}; !slices.Equal(back.calls, want) {
+		t.Errorf("calls = %v, want %v", back.calls, want)
+	}
+
+	// A folder not on this client goes straight to removing it everywhere.
+	back.calls = nil
+	m = selectFolder(t, m, "Projects/aha/website")
+	m = keys(t, m, "X")
+	if !strings.Contains(asks(m), "from wipsync, on every client?") {
+		t.Errorf("not here: %s", asks(m))
+	}
+	m = run(t, m, "y")
+	if want := []string{"remove Projects/aha/website"}; !slices.Equal(back.calls, want) {
+		t.Errorf("calls = %v, want %v", back.calls, want)
+	}
+}
+
+func TestDroppedShown(t *testing.T) {
+	m, back := started(t, 200, 20)
+	back.world.Dropped = []app.Dropped{{Folder: db.Folder{Root: "Projects", Path: "old"}, Dir: "/home/u/Projects/old", By: "desktop"}}
+	m = run(t, m, "R")
+	if got := bottom(m); !strings.Contains(got, "Projects/old was removed from wipsync by desktop") {
+		t.Errorf("bottom line = %q", got)
 	}
 }

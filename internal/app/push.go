@@ -58,6 +58,8 @@ func (a *App) Push(ctx context.Context, f db.Folder) (PushResult, error) {
 		res.Already = true
 	case err == nil:
 		res.Already = expect == base
+	case errors.Is(err, master.ErrRemoved):
+		return res, fmt.Errorf("%s: push rejected: the folder was removed from wipsync on another client", f)
 	case errors.As(err, &moved) && moved.Current == "":
 		return res, fmt.Errorf("%s: push rejected: this client was in step with master %s, but the server has no master for the folder", f, expect[:8])
 	case errors.As(err, &moved):

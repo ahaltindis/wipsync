@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/ahaltindis/wipsync/internal/db"
@@ -49,6 +50,17 @@ func (a *App) snapshot(ctx context.Context, f db.Folder) (restic.BackupResult, e
 	if err := restic.CheckVersion(ctx); err != nil {
 		return restic.BackupResult{}, err
 	}
+	if base == "" {
+		// The folder's first snapshot here. If it was removed from wipsync
+		// before, it is added again, as a new folder.
+		pointers, err := a.Pointers()
+		if err != nil {
+			return restic.BackupResult{}, err
+		}
+		if err := pointers.Revive(ctx, f.Root, f.Path); err != nil {
+			return restic.BackupResult{}, err
+		}
+	}
 	afterPull, err := a.DB.AfterPull(f.Root, f.Path)
 	if err != nil {
 		return restic.BackupResult{}, err
@@ -62,6 +74,13 @@ func (a *App) snapshot(ctx context.Context, f db.Folder) (restic.BackupResult, e
 		AfterPull: afterPull,
 	})
 	if err != nil {
+		if base != "" {
+			if _, findErr := client.Find(ctx, base); errors.Is(findErr, restic.ErrNoSnapshot) {
+				return restic.BackupResult{}, fmt.Errorf("%s: the snapshot it is based on, %s, is gone from the repository. "+
+					"If the folder was removed from wipsync, wipsync remove --here stops syncing it here, and wipsync add syncs it again as a new folder; "+
+					"otherwise wipsync restore --no-save puts it on a snapshot that exists", f, base[:8])
+			}
+		}
 		return restic.BackupResult{}, err
 	}
 	if res.SnapshotID != "" {

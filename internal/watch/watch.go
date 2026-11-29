@@ -193,6 +193,10 @@ func (w *Watcher) check(ctx context.Context, now time.Time) {
 	}
 	var lines []string
 	urgent := false
+	// Told every time: a folder is dropped once.
+	for _, d := range world.Dropped {
+		lines = append(lines, d.Line())
+	}
 	for _, it := range news(world, w.back.ClientName(), w.known) {
 		at, done := w.told[it.key]
 		if done && (!strings.HasPrefix(it.key, "wip ") || now.Sub(at) < WIPAgain) {

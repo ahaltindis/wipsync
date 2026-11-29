@@ -13,6 +13,7 @@ const (
 	exitMoved        = 3
 	exitNoRepository = 4
 	exitNoFlock      = 5
+	exitRemoved      = 6
 )
 
 const unset = "-"
@@ -38,13 +39,14 @@ const scriptMaster = scriptHead + `
 if [ -f "$dir/master" ]; then cat "$dir/master"; else echo -; fi
 `
 
-// scriptAll prints every folder's master: a line with the snapshot ID and
-// the pointer file's path under the folders directory.
+// scriptAll prints every folder's master and tombstone: a line with what
+// the file holds (a snapshot ID, or the client that removed the folder)
+// and its path under the folders directory.
 const scriptAll = `
 if [ ! -d "$1" ]; then exit 4; fi
 cd "${1}.wipsync/folders" 2>/dev/null || exit 0
-find . -name master -type f | while IFS= read -r file; do
-	printf "%s %s\n" "$(cat "$file")" "$file"
+find . \( -name master -o -name removed \) -type f | while IFS= read -r file; do
+	printf "%s %s\n" "$(head -n 1 "$file")" "$file"
 done
 `
 
@@ -60,6 +62,10 @@ exec 9>"$dir/lock" || exit 1
 flock 9 || exit 1
 current=-
 if [ -f "$dir/master" ]; then current=$(cat "$dir/master"); fi
+if [ -f "$dir/removed" ]; then
+	echo removed
+	exit 6
+fi
 if [ "$current" != "$expect" ]; then
 	echo "moved $current"
 	exit 3
@@ -67,6 +73,31 @@ fi
 if [ "$current" != "$new" ]; then
 	printf "%s\n" "$new" > "$dir/master.tmp" || exit 1
 	mv "$dir/master.tmp" "$dir/master" || exit 1
+fi
+echo ok
+`
+
+// scriptRemove marks the folder as removed by client $4, and deletes its
+// master, in one step under the lock a push takes.
+const scriptRemove = scriptHead + `
+client=$4
+command -v flock >/dev/null 2>&1 || exit 5
+mkdir -p "$dir" || exit 1
+exec 9>"$dir/lock" || exit 1
+flock 9 || exit 1
+printf "%s\n" "$client" > "$dir/removed.tmp" || exit 1
+mv "$dir/removed.tmp" "$dir/removed" || exit 1
+rm -f "$dir/master" || exit 1
+echo ok
+`
+
+// scriptRevive clears the folder's tombstone, if it has one.
+const scriptRevive = scriptHead + `
+if [ -f "$dir/removed" ]; then
+	command -v flock >/dev/null 2>&1 || exit 5
+	exec 9>"$dir/lock" || exit 1
+	flock 9 || exit 1
+	rm -f "$dir/removed" || exit 1
 fi
 echo ok
 `

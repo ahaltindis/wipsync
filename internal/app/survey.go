@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/ahaltindis/wipsync/internal/db"
+	"github.com/ahaltindis/wipsync/internal/master"
 	"github.com/ahaltindis/wipsync/internal/restic"
 )
 
@@ -40,6 +41,10 @@ type World struct {
 	// MasterErr is why the masters could not be read. The statuses then
 	// only tell changed folders from unchanged ones.
 	MasterErr error
+
+	// Dropped are the folders another client removed from wipsync, which
+	// this client stopped syncing on seeing that.
+	Dropped []Dropped
 }
 
 // Survey looks at everything at once: one call to restic, one for the
@@ -57,12 +62,11 @@ func (a *App) Survey(ctx context.Context) (World, error) {
 	if err != nil {
 		return w, err
 	}
-	var masters map[string]string
-	pointers, masterErr := a.Pointers()
-	if masterErr == nil {
-		masters, masterErr = pointers.All(ctx)
-	}
+	server, masterErr := a.server(ctx)
 	w.MasterErr = masterErr
+	if w.Dropped, err = a.dropRemoved(server.Removed); err != nil {
+		return w, err
+	}
 
 	states := map[string]*FolderState{}
 	state := func(f db.Folder) *FolderState {
@@ -73,7 +77,7 @@ func (a *App) Survey(ctx context.Context) (World, error) {
 		return states[name]
 	}
 	for _, s := range all {
-		if f, ok := FolderOf(s.Tags); ok {
+		if f, ok := FolderOf(s.Tags); ok && !a.hidden(server, f) {
 			st := state(f)
 			st.Snapshots = append(st.Snapshots, s)
 		}
@@ -89,7 +93,7 @@ func (a *App) Survey(ctx context.Context) (World, error) {
 		st.Changed = changed || err != nil
 	}
 	for name, st := range states {
-		st.Master = masters[name]
+		st.Master = server.Masters[name]
 		if st.Dir != "" {
 			st.Status = status(*st)
 		}
@@ -143,4 +147,21 @@ func status(st FolderState) Status {
 		return Ahead // including when there is no master yet
 	}
 	return InStep
+}
+
+// server reads the masters and the removed folders. Whatever went wrong,
+// the maps are there, if empty.
+func (a *App) server(ctx context.Context) (master.Folders, error) {
+	pointers, err := a.Pointers()
+	if err != nil {
+		return master.Folders{Masters: map[string]string{}, Removed: map[string]string{}}, err
+	}
+	return pointers.All(ctx)
+}
+
+// hidden reports whether the folder is left out of what is shown: it was
+// removed, and is not synced here, as it would be if added again here.
+func (a *App) hidden(server master.Folders, f db.Folder) bool {
+	_, removed := server.Removed[f.String()]
+	return removed && !a.tracked(f)
 }

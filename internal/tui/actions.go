@@ -58,13 +58,14 @@ func (m Model) selectionActions() []action {
 	case r.folder == nil:
 		return nil
 	case r.folder.Dir == "":
-		return []action{{"p", "pull", Model.pullMenu}}
+		return []action{{"p", "pull", Model.pullMenu}, {"X", "remove", Model.removeMenu}}
 	}
 	return []action{
 		{"s", "snapshot", Model.snapshot},
 		{"P", "push", Model.push},
 		{"p", "pull", Model.pullMenu},
 		{"r", "restore", Model.chooseRestore},
+		{"X", "remove", Model.removeMenu},
 	}
 }
 
@@ -520,6 +521,62 @@ func (m Model) askAdd(dir, rootName, rootDir string) (tea.Model, tea.Cmd) {
 					return "", err
 				}
 				return "added " + f.String() + ": s to take its first snapshot", nil
+			})
+		},
+	}
+	return m, nil
+}
+
+// removeMenu asks how to stop syncing the selected folder: everywhere, or
+// only on this client. One that is not here can only go everywhere.
+func (m Model) removeMenu() (tea.Model, tea.Cmd) {
+	f := m.selected().folder
+	if f.Dir == "" {
+		return m.askRemove(f)
+	}
+	name := f.Folder.String()
+	m.dialog = &dialog{
+		title: "Remove " + name,
+		menu:  []option{{"e", "everywhere: delete its history, on every client"}, {"h", "only here: stop syncing it on this client"}},
+		done: func(m Model, key string) (tea.Model, tea.Cmd) {
+			if key == "e" {
+				return m.askRemove(f)
+			}
+			m.dialog = &dialog{
+				title:   "Stop syncing " + name + " here?",
+				text:    "It is no longer synced on this client; its files in " + f.Dir + " stay as they are. Other clients go on syncing it, and the repository is not touched.",
+				confirm: true,
+				done: func(m Model, _ string) (tea.Model, tea.Cmd) {
+					return m.start("removing "+name, "stop syncing "+name, func(context.Context) (string, error) {
+						if err := m.back.Untrack(f.Folder); err != nil {
+							return "", err
+						}
+						return name + " is no longer synced here; its files are untouched", nil
+					})
+				},
+			}
+			return m, nil
+		},
+	}
+	return m, nil
+}
+
+// askRemove confirms removing a folder from wipsync everywhere, saying
+// what goes.
+func (m Model) askRemove(f *app.FolderState) (tea.Model, tea.Cmd) {
+	name := f.Folder.String()
+	m.dialog = &dialog{
+		title:   "Remove " + name + " from wipsync, on every client?",
+		text:    "Deletes its master and all its snapshots. Every client stops syncing it.",
+		lines:   app.PlanOf(*f).Lines(),
+		confirm: true,
+		done: func(m Model, _ string) (tea.Model, tea.Cmd) {
+			return m.start("removing "+name, "remove "+name, func(ctx context.Context) (string, error) {
+				res, err := m.back.Remove(ctx, f.Folder)
+				if err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("removed %s from wipsync: deleted %s; its files are untouched", name, plural(res.Forgotten, "snapshot")), nil
 			})
 		},
 	}

@@ -5,6 +5,7 @@ package tui
 import (
 	"context"
 	"slices"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -25,6 +26,8 @@ type Backend interface {
 	Fetch(ctx context.Context, f db.Folder, rootDir string, t app.Target) (app.PullResult, error)
 	Restore(ctx context.Context, f db.Folder, name string, save bool) (app.RestoreResult, error)
 	Delete(ctx context.Context, f db.Folder, id string) error
+	Remove(ctx context.Context, f db.Folder) (app.RemoveResult, error)
+	Untrack(f db.Folder) error
 	PullAll(ctx context.Context, scope app.Scope) (app.AllResult, error)
 	PushAll(ctx context.Context, scope app.Scope) (app.AllResult, error)
 	RootDir(root string) (string, bool)
@@ -141,6 +144,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.err = msg.err
 		if msg.err == nil {
 			m.setWorld(msg.world)
+			// Told once: the next look no longer finds them.
+			var dropped []string
+			for _, d := range msg.world.Dropped {
+				dropped = append(dropped, d.Line())
+			}
+			if len(dropped) > 0 {
+				m.note = strings.Join(dropped, "; ")
+			}
 		}
 
 	case doneMsg:

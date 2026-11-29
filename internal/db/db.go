@@ -356,3 +356,13 @@ func (w Writer) SetFingerprint(root, path, print string) error {
 func (w Writer) SetAfterPull(root, path string, pulled bool) error {
 	return w.setState(root, path, "after_pull", pulled)
 }
+
+// RemoveFolder forgets the folder and all that is remembered about it. Its
+// root stays. Run it inside Update, so that both go at once.
+func (w Writer) RemoveFolder(root, path string) error {
+	if _, err := w.q.Exec("DELETE FROM state WHERE root = ? AND path = ?", root, path); err != nil {
+		return err
+	}
+	_, err := w.q.Exec("DELETE FROM folders WHERE root = ? AND path = ?", root, path)
+	return err
+}

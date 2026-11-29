@@ -37,6 +37,15 @@ open = "systemd-run --user --collect footclient wipsync tui"  # start it outside
 hide = true
 ```
 
+To stop syncing a folder:
+
+```sh
+wipsync remove Projects/foo         # everywhere: deletes its history, every client drops it
+wipsync remove --here Projects/foo  # only on this machine; other clients go on syncing it
+```
+
+Neither deletes any files. In the TUI, `X` does the same.
+
 The server needs nothing installed beyond ssh, `sh` and `flock`.
 
 ## Development
